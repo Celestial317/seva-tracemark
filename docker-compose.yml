@@ -1,0 +1,27 @@
+name: tracemark
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      TRACEMARK_ADMIN_USERNAME: ${TRACEMARK_ADMIN_USERNAME:-authority}
+      TRACEMARK_ADMIN_PASSWORD: ${TRACEMARK_ADMIN_PASSWORD:-}
+      TRACEMARK_DEMO_PASSWORD: ${TRACEMARK_DEMO_PASSWORD:-}
+      TRACEMARK_SEED: ${TRACEMARK_SEED:-}
+    volumes:
+      - storage:/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request as u; assert json.load(u.urlopen('http://127.0.0.1:8000/api/health'))['ok']"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${TRACEMARK_PORT:-8080}:80"
+    depends_on:
+      - backend
+volumes:
+  storage:
