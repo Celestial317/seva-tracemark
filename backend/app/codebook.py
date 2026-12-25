@@ -20,8 +20,8 @@ def compatible(a: str, b: str) -> bool:
     )
 
 
-def make_codes(n: int, seed: int = SEED) -> list[str]:
-    rng = random.Random(seed)
+def make_codes(n: int, seed: int | None = SEED) -> list[str]:
+    rng = random.Random(seed) if seed is not None else random.SystemRandom()
     codes: list[str] = []
     for _ in range(200_000):
         code = "".join(rng.choice(VERSIONS) for _ in range(N_QUESTIONS))
