@@ -1,35 +1,79 @@
-import { useEffect, useRef, useState } from 'react'
-import StepLayout from '../components/StepLayout'
-import ResultCard from '../components/ResultCard'
-import EvidenceTable from '../components/EvidenceTable'
-import { VER_COLOR } from '../components/Fingerprint'
-import { Camera } from '../components/Icons'
-import { traceImage, type TraceResult } from '../api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getCase, listCases, save, traceImage, when, type CaseRow, type TraceResult } from '../api'
+import { Bubble, Notice } from '../components/ui'
 
-type Phase = 'idle' | 'reading' | 'matching'
-
-function Row({ label, value, pct }: { label: string; value: string; pct: number }) {
+function Evidence({ result }: { result: TraceResult }) {
+  const cols = result.ranking.map((r) => r.centre).sort()
+  const top = result.top?.centre
+  const count = (c: string) => result.questions.filter((q) => q.centres.includes(c)).length
   return (
-    <div>
-      <div className="flex justify-between text-[12px]">
-        <span className="font-semibold">{label}</span>
-        <span className="font-mono text-brand">{value}</span>
-      </div>
-      <div className="mt-1.5 h-1 bg-slate-200">
-        <div className="h-full origin-left transition-[width] duration-700" style={{ width: `${pct}%`, background: 'var(--grad)' }} />
-      </div>
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px]">
+        <thead>
+          <tr>
+            <th className="th">Version seen in the photo</th>
+            {cols.map((c) => <th key={c} className={`px-2 py-2.5 text-center font-mono text-sm font-medium ${c === top ? 'bg-omr text-white' : 'text-muted'}`}>{c}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {result.questions.map((q) => (
+            <tr key={q.number}>
+              <td className="td"><span className="inline-block w-10 font-mono">Q{q.number}</span>{q.label}</td>
+              {cols.map((c) => {
+                const on = q.centres.includes(c)
+                return <td key={c} className={`td px-2 ${c === top ? 'bg-omr-tint' : ''}`}><span className="flex justify-center"><Bubble on={on} tone={c === top ? 'omr' : 'pen'} /><span className="sr-only">{on ? 'match' : 'no match'}</span></span></td>
+              })}
+            </tr>
+          ))}
+          <tr className="font-semibold">
+            <td className="td">Matches</td>
+            {cols.map((c) => <td key={c} className={`td px-2 text-center font-mono ${c === top ? 'bg-omr-tint text-omr' : ''}`}>{count(c)}/{result.questions.length}</td>)}
+          </tr>
+        </tbody>
+      </table>
     </div>
+  )
+}
+
+function Result({ result }: { result: TraceResult }) {
+  if (result.status !== 'traced' || !result.top) {
+    return (
+      <section className="sheet p-6">
+        <h2 className="text-2xl">{result.status === 'retake' ? 'Retake the photo' : 'No centre named'}</h2>
+        <p className="mt-2 max-w-[56ch] text-muted">
+          {result.status === 'retake' ? result.message
+            : `${result.questions_read} question${result.questions_read === 1 ? '' : 's'} could be read, which is not enough to name a centre safely. Photograph the whole page, flat and in good light.`}
+        </p>
+      </section>
+    )
+  }
+  return (
+    <section className="sheet overflow-hidden">
+      <div className="flex flex-wrap items-end justify-between gap-4 p-6">
+        <div>
+          <p className="text-muted">This page came from</p>
+          <p className="text-4xl font-semibold tracking-tight">{result.top.city}</p>
+          <p className="mt-1 text-muted"><span className="font-mono">{result.top.centre}</span>, {result.top.confidence.toLowerCase()} confidence, {result.questions_read} of {result.page_total} questions read</p>
+        </div>
+        <button className="btn-line" onClick={() => save(`tracemark-case-${result.case_id}.json`, JSON.stringify(result, null, 2), 'application/json')}>Save evidence</button>
+      </div>
+      <Evidence result={result} />
+      <p className="border-t border-line px-6 py-3 text-sm text-muted">This is an investigative lead. An expert should confirm the matches before any action.</p>
+    </section>
   )
 }
 
 export default function Trace() {
   const [file, setFile] = useState<File | null>(null)
   const [thumb, setThumb] = useState('')
-  const [phase, setPhase] = useState<Phase>('idle')
+  const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<TraceResult | null>(null)
+  const [cases, setCases] = useState<CaseRow[]>([])
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
+  const load = useCallback(() => { listCases().then((r) => setCases(r.cases)).catch((e) => setError(e.message)) }, [])
+  useEffect(load, [load])
   useEffect(() => {
     if (!file) { setThumb(''); return }
     const u = URL.createObjectURL(file)
@@ -37,138 +81,66 @@ export default function Trace() {
     return () => URL.revokeObjectURL(u)
   }, [file])
 
-  function pick(f: File | undefined) {
-    if (!f) return
-    setFile(f)
-    setResult(null)
-    setError('')
-  }
-
+  const pick = (f?: File) => { if (f && !busy) { setFile(f); setResult(null); setError('') } }
   async function run() {
-    if (!file) return
+    setBusy(true)
     setError('')
-    setResult(null)
-    setPhase('reading')
-    const t = setTimeout(() => setPhase('matching'), 1500)
-    try {
-      setResult(await traceImage(file))
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      clearTimeout(t)
-      setPhase('idle')
-    }
+    try { setResult(await traceImage(file!)); load() } catch (e) { setError((e as Error).message) }
+    setBusy(false)
   }
-
-  function download() {
-    if (!result) return
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }))
-    Object.assign(document.createElement('a'), { href: url, download: 'tracemark-evidence.json' }).click()
-    URL.revokeObjectURL(url)
-  }
-
-  function again() {
-    setFile(null)
-    setResult(null)
+  async function show(id: number) {
     setError('')
-    input.current?.click()
+    try { setResult((await getCase(id)).result); setFile(null); window.scrollTo({ top: 0 }) } catch (e) { setError((e as Error).message) }
   }
-
-  const busy = phase !== 'idle'
-  const done = !!result && result.status !== 'retake'
-  const s = result?.steps
-  const conf = result?.ocr ? Math.round(result.ocr.confidence * 100) : 0
-  const rows = [
-    { label: 'Page found and straightened', value: done ? (s?.page_found ? 'done' : 'full photo') : '', pct: done ? 100 : busy ? 60 : 0 },
-    { label: 'Text read', value: result ? `${conf}%` : '', pct: result ? 100 : phase === 'matching' ? 100 : 0 },
-    { label: 'Questions matched (MiniLM + fuzzy)', value: done ? `${s?.questions_matched ?? 0} of ${result?.page_total ?? 5}` : '', pct: done ? 100 : phase === 'matching' ? 55 : 0 },
-    { label: 'Compared with all papers', value: done ? String(s?.papers_compared ?? 5) : '', pct: done ? 100 : 0 },
-  ]
-  const centreIds = result?.ranking.map((r) => r.centre) ?? []
 
   return (
-    <StepLayout step={3} back="/unlock">
-      <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(e) => pick(e.target.files?.[0])} />
-      <div className="mb-5 rise">
-        <h1 className="m-0 text-[30px] font-bold tracking-tight">Trace a leak</h1>
-        <p className="mt-1 mb-0 text-[13px] text-muted">Photograph a printed page with your phone and upload it. Keep the page flat and fill the frame.</p>
+    <div className="space-y-6">
+      <div>
+        <h1>Trace a leak</h1>
+        <p className="mt-1 text-muted">Upload a photo of the leaked page. Keep the page flat and fill the frame.</p>
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-[400px_minmax(0,1fr)] gap-5 items-start">
-        <div className="space-y-4">
-          <section className="dark-panel p-4 rise">
-            <div className="flex justify-between font-mono text-[10px] tracking-widest text-slate-400 mb-3">
-              <span className="truncate pr-2">{file ? file.name.toUpperCase() : 'NO PHOTO'}</span>
-              <span className="text-cyan-300 shrink-0">{result?.ocr ? `OCR ${conf}%` : busy ? 'SCANNING' : 'READY'}</span>
-            </div>
-            <div className="relative aspect-[4/5] overflow-hidden bg-black/30 grid place-items-center">
-              {file ? (
-                <img src={thumb} alt="Uploaded page" className="max-h-full max-w-full object-contain" style={{ transform: 'rotate(-1.5deg) scale(.94)', boxShadow: '0 10px 30px rgba(0,0,0,.5)' }} />
-              ) : (
-                <button
-                  type="button"
-                  className="w-full h-full bg-transparent border border-dashed border-white/25 text-slate-300 cursor-pointer hover:bg-white/5"
-                  onClick={() => input.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]) }}
-                >
-                  <Camera size={30} className="mx-auto text-cyan-300" />
-                  <div className="mt-3 text-sm font-semibold text-white">Take or choose a photo</div>
-                  <div className="mt-1 text-xs text-slate-400">On a phone this opens the camera. JPG or PNG.</div>
-                </button>
-              )}
-              {busy && <div className="scanline" />}
-              {done && result.questions.length > 0 && (
-                <div className="absolute left-2 right-2 bottom-2 flex flex-wrap gap-1.5">
-                  {result.questions.map((q) => (
-                    <span key={q.number} className="pop font-mono text-[11px] font-bold px-1.5 py-0.5" style={{ background: VER_COLOR[q.version], color: q.version === 'C' ? '#1F2937' : '#fff' }}>
-                      Q{q.number} {q.version}
-                    </span>
+      <div className="grid items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+        <div className="space-y-3">
+          <input ref={input} type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
+          <button
+            className="sheet grid aspect-[4/5] w-full place-items-center overflow-hidden border-dashed border-omr-line p-3 hover:border-omr"
+            onClick={() => input.current?.click()} disabled={busy}
+            onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]) }}
+          >
+            {thumb ? <img src={thumb} alt="Page to trace" className="max-h-full max-w-full object-contain" />
+              : <span><b className="block font-semibold text-omr">Choose a photo</b><span className="text-sm text-muted">or drop it here</span></span>}
+          </button>
+          <button className="btn-main w-full" onClick={run} disabled={!file || busy}>{busy ? 'Reading the page…' : 'Trace this page'}</button>
+        </div>
+        <div className="space-y-6">
+          {error && <Notice>{error}</Notice>}
+          {result && <Result result={result} />}
+          {result?.ocr && (
+            <details className="sheet px-5 py-3">
+              <summary className="cursor-pointer font-medium">Text read from the photo</summary>
+              <pre className="mt-3 whitespace-pre-wrap font-mono text-sm text-muted">{result.ocr.text}</pre>
+            </details>
+          )}
+          <section className="sheet overflow-x-auto">
+            <h2 className="px-4 pb-1 pt-4">Past traces</h2>
+            {cases.length === 0 ? <p className="px-4 pb-5 text-muted">Traced photos will be listed here.</p> : (
+              <table className="w-full">
+                <thead><tr><th className="th">Case</th><th className="th">Result</th><th className="th">Traced by</th><th className="th">When</th></tr></thead>
+                <tbody>
+                  {cases.map((c) => (
+                    <tr key={c.id}>
+                      <td className="td"><button className="font-mono text-omr underline" onClick={() => show(c.id)}>#{c.id}</button></td>
+                      <td className="td">{c.centre_id ? `${c.centre_id}, ${c.confidence?.toLowerCase()} confidence` : 'No centre named'}</td>
+                      <td className="td">{c.username}</td>
+                      <td className="td whitespace-nowrap text-muted">{when(c.at)}</td>
+                    </tr>
                   ))}
-                </div>
-              )}
-            </div>
+                </tbody>
+              </table>
+            )}
           </section>
-
-          <section className="card p-4 space-y-3.5 rise" style={{ animationDelay: '80ms' }}>
-            {rows.map((r) => <Row key={r.label} {...r} />)}
-          </section>
-
-          <div className="flex gap-3 rise" style={{ animationDelay: '140ms' }}>
-            <button type="button" className="btn-outline" onClick={() => input.current?.click()}><Camera />{file ? 'New photo' : 'Photo'}</button>
-            <button className="btn-leak flex-1" onClick={run} disabled={!file || busy}>
-              {phase === 'reading' ? 'Reading the photo...' : phase === 'matching' ? 'Matching against 5 papers...' : 'Trace source'}
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-4 min-w-0">
-          {error && <div role="alert" className="p-3 text-[13px] bg-alert-tint border border-alert-edge text-alert">{error}</div>}
-          {!result && !error && (
-            <div className="card grid-bg py-24 text-center rise">
-              <h2 className="m-0 text-[24px] font-bold">{busy ? 'Working on it...' : 'Ready when you are'}</h2>
-              <p className="mt-1.5 mb-0 text-[13px] text-muted">Upload a photo and press Trace source.</p>
-            </div>
-          )}
-          {result && (
-            <>
-              <ResultCard result={result} onDownload={download} onAgain={again} />
-              {result.status === 'traced' && result.top && (
-                <EvidenceTable winner={result.top.centre} centres={centreIds} questions={result.questions} />
-              )}
-              {result.ocr && (
-                <details className="card px-5 py-3 text-[13px]">
-                  <summary className="cursor-pointer font-semibold">Text read from the photo</summary>
-                  <pre className="mt-3 mb-0 whitespace-pre-wrap font-mono text-xs text-muted">{result.ocr.text}</pre>
-                </details>
-              )}
-              {result.status === 'traced' && (
-                <p className="m-0 text-xs text-faint">An investigative lead: an expert confirms the matches before action.</p>
-              )}
-            </>
-          )}
         </div>
       </div>
-    </StepLayout>
+    </div>
   )
 }

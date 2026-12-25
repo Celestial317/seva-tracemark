@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
-import Header from '../components/Header'
-import { Arrow, Doc, Lock, Search } from '../components/Icons'
-import { Strip } from '../components/Fingerprint'
+import { useAuth } from '../auth'
+import { Arrow, Doc, Lock, Search, Strip } from '../components/landing'
+import { Logo } from '../components/ui'
 
 const SAMPLE = [
   { id: 'C-01', code: 'BOCBAOCOAB' },
@@ -24,9 +24,18 @@ const CARDS = [
 ]
 
 export default function Start() {
+  const { user } = useAuth()
   return (
     <div className="min-h-screen flex flex-col">
-      <Header start />
+      <header className="bg-white border-b border-line">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <Logo />
+          <div className="flex items-center gap-4">
+            <span className="hidden md:inline text-[11px] text-faint">SEVA First Innovation Challenge 2026</span>
+            <Link to="/login" className="btn-dark h-9 px-4">{user ? 'Open dashboard' : 'Sign in'}</Link>
+          </div>
+        </div>
+      </header>
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 py-6 space-y-5">
         <section className="grid-bg border border-line p-6 md:p-10 grid lg:grid-cols-[1.05fr_1fr] gap-8 items-center overflow-hidden">
           <div className="rise">
@@ -41,7 +50,7 @@ export default function Start() {
               copy and TraceMark names the centre it came from, so only one centre re-sits.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Link to="/papers" className="btn-grad h-12 px-6">Start the demo <Arrow /></Link>
+              <Link to="/login" className="btn-grad h-12 px-6">Start the demo <Arrow /></Link>
               <Link to="/trace" className="btn-outline h-12 px-6">Jump to tracing</Link>
             </div>
             <div className="mt-7 grid grid-cols-3 bg-white border border-line max-w-[520px]">
@@ -70,7 +79,7 @@ export default function Start() {
                 {SAMPLE.map((s, i) => (
                   <div key={s.id} className={`flex items-center gap-2.5 px-1.5 py-1 ${s.hit ? 'border border-alert bg-alert/10' : ''}`}>
                     <span className={`font-mono text-[10px] w-8 ${s.hit ? 'text-red-300 font-bold' : 'text-slate-400'}`}>{s.id}</span>
-                    <Strip code={s.code} small baseDelay={300 + i * 120} />
+                    <Strip code={s.code} baseDelay={300 + i * 120} />
                   </div>
                 ))}
               </div>

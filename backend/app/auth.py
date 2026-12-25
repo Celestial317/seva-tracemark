@@ -64,11 +64,30 @@ def create_user(username: str, name: str, role: str, centre_id: str | None, pass
         raise HTTPException(409, "That username is already taken.")
 
 
+def list_users() -> list[dict]:
+    with db.connect() as con:
+        return [public(u) for u in con.execute("SELECT * FROM users ORDER BY role, username")]
+
+
+def update_user(user_id: int, active: bool | None, password: str | None) -> dict:
+    """Any change signs the account out everywhere."""
+    with db.connect() as con:
+        if active is not None:
+            con.execute("UPDATE users SET active = ? WHERE id = ?", (int(active), user_id))
+        if password is not None:
+            con.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(password), user_id))
+        con.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        row = con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "No such user.")
+    _fails.pop(row["username"].lower(), None)
+    return public(row)
+
+
 def bootstrap() -> None:
     """First run only: make the authority account, plus demo accounts when a demo password is set."""
-    with db.connect() as con:
-        if con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-            return
+    if list_users():
+        return
     password = ADMIN_PASSWORD or secrets.token_urlsafe(12)
     create_user(ADMIN_USERNAME, "Exam Authority", "authority", None, password)
     if not ADMIN_PASSWORD:
@@ -99,18 +118,28 @@ def login(username: str, password: str) -> dict:
         if row:  # only real accounts are tracked, so junk usernames cannot fill memory
             count += 1
             _fails[key] = (0, now + LOCKOUT_SECONDS) if count >= MAX_FAILS else (count, 0.0)
+            db.audit(row, "sign-in failed", row["centre_id"])
         raise HTTPException(401, "Wrong username or password.")
     _fails.pop(key, None)
     token = secrets.token_urlsafe(32)
     with db.connect() as con:
         con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
         con.execute("INSERT INTO sessions VALUES (?,?,?)", (_token_hash(token), row["id"], now + SESSION_HOURS * 3600))
+    db.audit(row, "signed in", row["centre_id"])
     return {"token": token, "user": public(row)}
 
 
 def logout(token: str) -> None:
     with db.connect() as con:
         con.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
+
+
+def change_password(user: dict, current: str, new: str) -> None:
+    with db.connect() as con:
+        stored = con.execute("SELECT password FROM users WHERE id = ?", (user["id"],)).fetchone()["password"]
+    if not verify_password(current, stored):
+        raise HTTPException(403, "The current password is wrong.")
+    update_user(user["id"], None, new)
 
 
 # ---------- dependencies ----------

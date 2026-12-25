@@ -1,24 +1,47 @@
 """Phone photo -> cleaned image -> RapidOCR -> lines of text."""
 import io
+import os
+import queue
 import statistics
+from contextlib import contextmanager
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from .config import OCR_LONG_SIDE, OCR_MIN_CONF, OCR_MIN_LINES
+from .config import OCR_LONG_SIDE, OCR_MIN_CONF, OCR_MIN_LINES, TRACE_WORKERS
 
 RETAKE_MESSAGE = "Photo is unclear. Retake it flat, in good light, showing the whole page."
 
-_engine = None
+# One slot per worker, None until first used. An engine is never used by two threads at once.
+# Last in, first out, so a warm engine is reused before another one is created.
+_pool: queue.LifoQueue = queue.LifoQueue()
+for _ in range(max(1, TRACE_WORKERS)):
+    _pool.put(None)
 
 
-def engine():
-    global _engine
-    if _engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _engine = RapidOCR()
-    return _engine
+def _create():
+    from rapidocr_onnxruntime import RapidOCR
+    # Share out the physical cores (half of cpu_count), or engines running together slow each other down
+    return RapidOCR(intra_op_num_threads=max(1, (os.cpu_count() or 1) // 2 // max(1, TRACE_WORKERS)))
+
+
+@contextmanager
+def _borrow():
+    """Take an engine from the pool, waiting if all are busy, and always give the slot back."""
+    eng = _pool.get()
+    try:
+        if eng is None:
+            eng = _create()
+        yield eng
+    finally:
+        _pool.put(eng)
+
+
+def engine() -> None:
+    """Warm-up: make sure one engine is loaded."""
+    with _borrow():
+        pass
 
 
 def _order_corners(pts: np.ndarray) -> np.ndarray:
@@ -80,7 +103,8 @@ def build_lines(items: list[tuple[list, str, float]]) -> list[str]:
 
 
 def read_array(gray: np.ndarray) -> dict:
-    result, _ = engine()(gray, use_cls=False)
+    with _borrow() as eng:
+        result, _ = eng(gray, use_cls=False)
     items = [(r[0], r[1], float(r[2])) for r in (result or [])]
     lines = build_lines(items)
     conf = sum(i[2] for i in items) / len(items) if items else 0.0

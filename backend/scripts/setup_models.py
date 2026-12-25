@@ -30,7 +30,7 @@ def setup_ocr():
     try:
         font = ImageFont.truetype("arial.ttf", 44)
     except OSError:
-        font = ImageFont.load_default()
+        font = ImageFont.load_default(44)
     ImageDraw.Draw(img).text((20, 30), "Q1. Test 24 m/s", fill="black", font=font)
     result, _ = RapidOCR()(np.array(img))
     text = " ".join(r[1] for r in (result or []))
