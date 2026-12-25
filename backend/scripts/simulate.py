@@ -1,6 +1,5 @@
 """Simulated phone photos + typed-text tests. Usage: python scripts/simulate.py [per_centre_page] [text_tests] [--dump]"""
 import random
-import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -11,26 +10,15 @@ import numpy as np
 import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import matcher, ocr, pdfgen, vault  # noqa: E402
-from app.config import KEYS_DEMO_PATH  # noqa: E402
+from app import codebook, matcher, ocr, pdfgen  # noqa: E402
+from app.config import CENTRES  # noqa: E402
 from app import questions as qb  # noqa: E402
 
 rng = random.Random(7)
 
 
-def demo_keys() -> dict[str, list[str]]:
-    out, cur = {}, None
-    for ln in KEYS_DEMO_PATH.read_text().splitlines():
-        m = re.match(r"(C-\d\d) ", ln)
-        if m:
-            cur = m.group(1); out[cur] = []
-        elif cur and ":" in ln:
-            out[cur].append(ln.split(":")[1].strip())
-    return out
-
-
-def render_pages(centre_id: str, keys: list[str]) -> list[np.ndarray]:
-    pdf = vault.unlock(centre_id, keys)  # in memory only
+def render_pages(code: str) -> list[np.ndarray]:
+    pdf = pdfgen.render_pdf(code)
     doc = pymupdf.open(stream=pdf, filetype="pdf")
     pages = []
     for p in doc:
@@ -127,12 +115,12 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     per = int(args[0]) if args else 40
     n_text = int(args[1]) if len(args) > 1 else 50
-    keys, state = demo_keys(), vault.load_state()
-    centres = [{"id": c["id"], "city": c["city"], "code": c["code"]} for c in state["centres"]]
+    centres = [{"id": cid, "city": city, "code": code}
+               for (cid, city), code in zip(CENTRES, codebook.make_codes(len(CENTRES), seed=20261030))]
     ocr.engine(); matcher.index()
     rows, times, bad = [], [], []
     for c in centres:
-        for pi, page in enumerate(render_pages(c["id"], keys[c["id"]]), 1):
+        for pi, page in enumerate(render_pages(c["code"]), 1):
             for k in range(per):
                 data = distort(page)
                 t0 = time.time()

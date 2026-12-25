@@ -7,15 +7,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 DATA_DIR = BASE_DIR / "data"
-PAPERS_DIR = DATA_DIR / "papers"
+STORAGE_DIR = Path(os.getenv("TRACEMARK_STORAGE", DATA_DIR))  # runtime files; a volume in Docker
+PAPERS_DIR = STORAGE_DIR / "papers"
+DB_PATH = STORAGE_DIR / "tracemark.db"
 MODELS_DIR = BASE_DIR / "models"
 QUESTIONS_PATH = DATA_DIR / "questions.json"
-DB_PATH = Path(os.getenv("TRACEMARK_DB") or DATA_DIR / "tracemark.db")
-STATE_PATH = DATA_DIR / "state.json"
-EMBEDDINGS_PATH = DATA_DIR / "embeddings.npz"
-KEYS_DEMO_PATH = DATA_DIR / "keys_demo.txt"
+STATE_PATH = STORAGE_DIR / "state.json"
+EMBEDDINGS_PATH = STORAGE_DIR / "embeddings.npz"
 
-SEED = int(os.getenv("TRACEMARK_SEED", "20261030"))
+# Fixed fingerprints for repeatable demos. Unset: every creation gets new, unpredictable ones.
+SEED = int(os.environ["TRACEMARK_SEED"]) if os.getenv("TRACEMARK_SEED") else None
 
 CENTRES = [
     ("C-01", "Panipat"),
@@ -34,11 +35,13 @@ ADMIN_USERNAME = os.getenv("TRACEMARK_ADMIN_USERNAME") or "authority"
 ADMIN_PASSWORD = os.getenv("TRACEMARK_ADMIN_PASSWORD", "")  # empty: one is generated and logged on first run
 DEMO_PASSWORD = os.getenv("TRACEMARK_DEMO_PASSWORD", "")  # set to also create one account per role and centre
 SESSION_HOURS = 12
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 # keys / vault
 KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 KEY_LEN = 8
-KEY_ROLES = ["Authority key", "Superintendent key", "Observer key"]
+KEY_HOLDERS = ["authority", "superintendent", "observer"]  # user roles, in key order
+KEY_WINDOW_SECONDS = 600  # submitted keys are forgotten after this
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
 MAX_FAILS = 5
 LOCKOUT_SECONDS = 60
@@ -47,6 +50,7 @@ LOCKOUT_SECONDS = 60
 OCR_MIN_CONF = 0.6
 OCR_MIN_LINES = 4
 OCR_LONG_SIDE = 1400
+TRACE_WORKERS = int(os.getenv("TRACEMARK_TRACE_WORKERS") or 2)  # photos read at the same time
 
 # semantic / matcher
 MINILM_NAME = "sentence-transformers/all-MiniLM-L6-v2"
