@@ -1,75 +1,87 @@
-export type Centre = { id: string; city: string; code: string; status?: string }
-export type KeyRow = { role: string; key: string }
-export type CreatedCentre = Centre & { keys: KeyRow[] }
-
-export type TraceQuestion = {
-  number: number
-  version: string
-  label: string
-  probability: number
-  centres: string[]
-}
+export type Role = 'authority' | 'superintendent' | 'observer' | 'investigator'
+export type User = { id: number; username: string; name: string; role: Role; centre_id: string | null; active: boolean }
+export type Slot = { role: Role; submitted: boolean; by: string | null; expires_in: number | null }
+export type Release = { slots: Slot[]; ready: boolean; locked_for: number }
+export type Centre = Release & { id: string; city: string; code?: string }
+export type CreatedCentre = { id: string; city: string; code: string; keys: { role: Role; key: string }[] }
+export type TraceQuestion = { number: number; version: string; label: string; probability: number; centres: string[] }
 export type TraceResult = {
   status: 'traced' | 'inconclusive' | 'retake'
+  case_id?: number
   message?: string
-  confidence?: string
-  margin?: number
   questions_read?: number
   page_total?: number
   top: { centre: string; city: string; confidence: string; margin: number } | null
-  ranking: { centre: string; city?: string; bar: number; label: string; score?: number }[]
+  ranking: { centre: string; city: string; bar: number; label: string }[]
   questions: TraceQuestion[]
   ocr?: { text: string; confidence: number; lines: number }
-  steps: { page_found?: boolean; text_read?: number; questions_matched?: number; papers_compared?: number }
+}
+export type CaseRow = { id: number; at: number; username: string; status: string; centre_id: string | null; confidence: string | null }
+export type AuditRow = { id: number; at: number; username: string; role: Role; action: string; centre_id: string | null; detail: string }
+
+export const ROLE_NAME: Record<Role, string> = {
+  authority: 'Authority', superintendent: 'Superintendent', observer: 'Observer', investigator: 'Investigator',
 }
 
-// Keys are shown once. They live only in memory for this tab and are gone on reload.
-const keyStore: Record<string, KeyRow[]> = {}
-export const rememberKeys = (centres: CreatedCentre[]) => {
-  for (const c of centres) keyStore[c.id] = c.keys
-}
-export const keysFor = (id: string): KeyRow[] | undefined => keyStore[id]
+// The session belongs to this tab and ends when it closes.
+const TOKEN = 'tracemark-token'
+export const hasToken = () => !!sessionStorage.getItem(TOKEN)
+export const setToken = (t: string | null) => (t ? sessionStorage.setItem(TOKEN, t) : sessionStorage.removeItem(TOKEN))
 
-async function json<T>(r: Response): Promise<T> {
-  if (!r.ok) {
-    let msg = `Request failed (${r.status})`
-    try {
-      const body = await r.json()
-      msg = body.error ?? body.detail ?? msg
-    } catch { /* keep default */ }
-    throw new Error(msg)
+let onSignedOut = () => {}
+export const whenSignedOut = (fn: () => void) => { onSignedOut = fn }
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
+  const token = sessionStorage.getItem(TOKEN)
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+  const form = body instanceof FormData
+  if (body && !form) headers['Content-Type'] = 'application/json'
+  let r: Response
+  try {
+    r = await fetch(`/api${path}`, { method, headers, body: form ? body : body ? JSON.stringify(body) : undefined })
+  } catch {
+    throw new Error('Cannot reach the TraceMark server. Check that it is running.')
   }
-  return r.json()
+  if (r.ok) return r
+  if (r.status === 401 && token) { setToken(null); onSignedOut() }
+  let msg = `The server could not complete this (${r.status}).`
+  try {
+    const { detail } = await r.json()
+    if (typeof detail === 'string') msg = detail
+    else if (Array.isArray(detail)) msg = detail.map((d) => `${d.loc?.at(-1)}: ${d.msg}`).join('. ')
+  } catch { /* keep the default message */ }
+  throw new Error(msg)
 }
+const json = <T,>(method: string, path: string, body?: unknown): Promise<T> => call(method, path, body).then((r) => r.json())
 
-export const listPapers = () =>
-  fetch('/api/papers').then((r) => json<{ created: boolean; centres: Centre[] }>(r))
+export const login = (username: string, password: string) =>
+  json<{ token: string; user: User }>('POST', '/auth/login', { username, password })
+export const logout = () => call('POST', '/auth/logout')
+export const me = () => json<User>('GET', '/auth/me')
+export const changePassword = (current: string, next: string) => call('POST', '/auth/password', { current, new: next })
 
-export const createPapers = () =>
-  fetch('/api/papers/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ centres: 5 }),
-  }).then((r) => json<{ centres: CreatedCentre[] }>(r))
+export const listUsers = () => json<{ users: User[]; centres: { id: string; city: string }[] }>('GET', '/users')
+export const addUser = (u: { username: string; name: string; role: Role; centre_id: string | null; password: string }) =>
+  json<User>('POST', '/users', u)
+export const editUser = (id: number, patch: { active?: boolean; password?: string }) => json<User>('PATCH', `/users/${id}`, patch)
+export const listAudit = () => json<{ events: AuditRow[] }>('GET', '/audit')
 
-export type UnlockOutcome =
-  | { ok: true; blob: Blob }
-  | { ok: false; status: number; error: string; retryAfter?: number }
-
-export async function unlock(centreId: string, keys: string[]): Promise<UnlockOutcome> {
-  const r = await fetch(`/api/papers/${centreId}/unlock`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keys }),
-  })
-  if (r.ok) return { ok: true, blob: await r.blob() }
-  let body: { error?: string; retry_after?: number } = {}
-  try { body = await r.json() } catch { /* ignore */ }
-  return { ok: false, status: r.status, error: body.error ?? 'Could not unlock.', retryAfter: body.retry_after }
-}
+export const listPapers = () => json<{ created: boolean; centres: Centre[] }>('GET', '/papers')
+export const createPapers = () => json<{ centres: CreatedCentre[] }>('POST', '/papers/create', { centres: 5 })
+export const submitKey = (centre: string, key: string) => json<Release>('POST', `/papers/${centre}/key`, { key })
+export const openPaper = (centre: string) => call('POST', `/papers/${centre}/open`).then((r) => r.blob())
 
 export const traceImage = (file: File) => {
   const fd = new FormData()
   fd.append('image', file)
-  return fetch('/api/trace', { method: 'POST', body: fd }).then((r) => json<TraceResult>(r))
+  return json<TraceResult>('POST', '/trace', fd)
 }
+export const listCases = () => json<{ cases: CaseRow[] }>('GET', '/cases')
+export const getCase = (id: number) => json<{ result: TraceResult }>('GET', `/cases/${id}`)
+
+export function save(name: string, text: string, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([text], { type }))
+  Object.assign(document.createElement('a'), { href: url, download: name }).click()
+  URL.revokeObjectURL(url)
+}
+export const when = (at: number) => new Date(at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
