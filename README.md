@@ -18,12 +18,12 @@ Leak-traceable exam papers. Every exam centre receives the same paper, but each 
 
 ## Roles
 
-| Role | Can do |
-| --- | --- |
-| Authority | Create papers, submit the authority key, manage accounts, see activity, trace |
-| Superintendent | Submit their key and open the paper, own centre only |
-| Observer | Submit their key, own centre only |
-| Investigator | Trace photos, see past cases |
+| Role | Can do | Android app |
+| --- | --- | --- |
+| Authority | Create papers, submit the authority key, manage accounts, see activity, trace | TraceMark Authority |
+| Superintendent | Submit their key and open the paper, own centre only | TraceMark Centre |
+| Observer | Submit their key, own centre only | TraceMark Centre |
+| Investigator | Trace photos, see past cases | TraceMark Investigator |
 
 The server checks the role on every request. The website works for all roles. Centre staff never see fingerprints.
 
@@ -38,6 +38,7 @@ No model training is needed. Two pretrained models are used:
 
 - Backend: Python 3.12, FastAPI, SQLite, reportlab, cryptography, OpenCV
 - Web: React, TypeScript, Vite, Tailwind CSS, served by nginx
+- Mobile: React Native (Expo), one codebase that builds three Android apps
 - Server: Docker Compose, running in WSL on Windows
 
 ## Project layout
@@ -45,7 +46,9 @@ No model training is needed. Two pretrained models are used:
 ```
 backend/   FastAPI app, tests, model setup, accuracy simulation, question bank
 web/       React website
+mobile/    React Native apps and the APK build script
 scripts/   Start the server in WSL, share it on Wi-Fi
+builds/    Built APKs (not committed)
 ```
 
 ## Run the server (Docker in WSL)
@@ -60,11 +63,23 @@ Copy `.env.example` to `.env` and set the passwords. Then in PowerShell:
 
 Open http://localhost:8080. The accounts in `.env` are created on the first start only; after that, manage them under People. With `TRACEMARK_DEMO_PASSWORD` set, that password signs in `investigator`, `sup-c01` to `sup-c05` and `obs-c01` to `obs-c05`.
 
-To open the website from phones on the same Wi-Fi, run this once per restart in an administrator PowerShell. It prints the address to use:
+For phones on the same Wi-Fi, run this once per restart in an administrator PowerShell. It prints the address to type into the apps:
 
 ```powershell
 .\scripts\share-on-wifi.ps1
 ```
+
+## Build the Android apps
+
+Needs Node 22, JDK 17 and the Android SDK (platform and build-tools 37, NDK 27.1.12297006). On Windows, keep the JDK and SDK in paths without spaces and use Git Bash:
+
+```bash
+cd mobile && npm install
+export JAVA_HOME=... ANDROID_HOME=...
+scripts/build-apks.sh              # writes three APKs to builds/
+```
+
+The first build creates a signing key in `mobile/keystore/`. Back it up: without it, installed apps cannot be updated.
 
 ## Develop
 
