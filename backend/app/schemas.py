@@ -1,6 +1,11 @@
 from pydantic import BaseModel, Field
 
 
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=128)
+
+
 class CreateBody(BaseModel):
     centres: int = Field(5, ge=2, le=5)
 

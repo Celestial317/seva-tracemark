@@ -10,6 +10,7 @@ DATA_DIR = BASE_DIR / "data"
 PAPERS_DIR = DATA_DIR / "papers"
 MODELS_DIR = BASE_DIR / "models"
 QUESTIONS_PATH = DATA_DIR / "questions.json"
+DB_PATH = Path(os.getenv("TRACEMARK_DB") or DATA_DIR / "tracemark.db")
 STATE_PATH = DATA_DIR / "state.json"
 EMBEDDINGS_PATH = DATA_DIR / "embeddings.npz"
 KEYS_DEMO_PATH = DATA_DIR / "keys_demo.txt"
@@ -27,6 +28,12 @@ VERSIONS = ["O", "A", "B", "C"]
 N_QUESTIONS = 10
 MIN_DIFF_TOTAL = 6
 MIN_DIFF_HALF = 3
+
+# accounts
+ADMIN_USERNAME = os.getenv("TRACEMARK_ADMIN_USERNAME") or "authority"
+ADMIN_PASSWORD = os.getenv("TRACEMARK_ADMIN_PASSWORD", "")  # empty: one is generated and logged on first run
+DEMO_PASSWORD = os.getenv("TRACEMARK_DEMO_PASSWORD", "")  # set to also create one account per role and centre
+SESSION_HOURS = 12
 
 # keys / vault
 KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

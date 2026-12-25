@@ -2,13 +2,13 @@ import logging
 from contextlib import asynccontextmanager
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from . import matcher, ocr, vault
+from . import auth, db, matcher, ocr, vault
 from .config import KEYS_DEMO_PATH
-from .schemas import CreateBody, TraceTextBody, UnlockBody
+from .schemas import CreateBody, LoginBody, TraceTextBody, UnlockBody
 
 log = logging.getLogger("tracemark")
 READY = {"ocr": False, "semantic": False}
@@ -16,6 +16,8 @@ READY = {"ocr": False, "semantic": False}
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    db.init()
+    auth.bootstrap()
     try:
         matcher.index()  # loads MiniLM, builds/reads the embedding cache
         warm = "Q1. A car accelerates uniformly from rest to 20 m/s in 5 s. What distance does it cover?\n(1) 40 m\n(2) 50 m"
@@ -43,6 +45,22 @@ app.add_middleware(
 @app.get("/api/health")
 def health():
     return {"ok": READY["ocr"] and READY["semantic"], "ocr": READY["ocr"], "semantic": READY["semantic"]}
+
+
+# ---------- accounts ----------
+@app.post("/api/auth/login")
+def login(body: LoginBody):
+    return auth.login(body.username.strip(), body.password)
+
+
+@app.post("/api/auth/logout", status_code=204)
+def logout(token: str = Depends(auth.bearer_token)):
+    auth.logout(token)
+
+
+@app.get("/api/auth/me")
+def me(user: dict = Depends(auth.current_user)):
+    return user
 
 
 @app.post("/api/papers/create")
