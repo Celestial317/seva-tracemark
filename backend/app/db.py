@@ -1,5 +1,6 @@
-"""SQLite storage for users and sessions."""
+"""SQLite storage for users, sessions, the audit trail and trace cases."""
 import sqlite3
+import time
 from contextlib import contextmanager
 
 from .config import DB_PATH
@@ -20,6 +21,25 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  at REAL NOT NULL,
+  username TEXT NOT NULL,
+  role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  centre_id TEXT,
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS cases (
+  id INTEGER PRIMARY KEY,
+  at REAL NOT NULL,
+  username TEXT NOT NULL,
+  image_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL,
+  centre_id TEXT,
+  confidence TEXT,
+  result TEXT NOT NULL
+);
 """
 
 
@@ -39,3 +59,9 @@ def init() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as con:
         con.executescript(SCHEMA)
+
+
+def audit(user: dict, action: str, centre_id: str | None = None, detail: str = "") -> None:
+    with connect() as con:
+        con.execute("INSERT INTO audit (at, username, role, action, centre_id, detail) VALUES (?,?,?,?,?,?)",
+                    (time.time(), user["username"], user["role"], action, centre_id, detail))
